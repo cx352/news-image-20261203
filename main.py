@@ -4,6 +4,10 @@ What this program does
 ----------------------
 It writes the pre-made news image (``entry.png``, which sits next to
 this file in the repository) to the output directory as ``entry.png``.
+After copying, it verifies the output by comparing its SHA-256 with
+the bundled source file's SHA-256, and fails loudly (exit code 1)
+instead of silently delivering a corrupted or partial image if the
+two digests differ.
 
 Why a plain copy is enough
 ---------------------------
@@ -68,14 +72,30 @@ def main():
     # Copy the bytes unchanged; this keeps the output deterministic.
     shutil.copyfile(source, destination)
 
+    # Verify the copy: hash the source and the output independently
+    # and refuse to report success when they differ, so a truncated
+    # or corrupted write can never pass as a valid entry.
+    def _sha256_of(path):
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    source_digest = _sha256_of(source)
+    output_digest = _sha256_of(destination)
+    if output_digest != source_digest:
+        print("error: output %s failed verification "
+              "(sha256 %s != source sha256 %s)"
+              % (destination, output_digest, source_digest),
+              file=sys.stderr)
+        return 1
+
     # Report what was written (informational only; the file itself
     # is unaffected by this printout).
-    digest = hashlib.sha256()
-    with open(destination, "rb") as handle:
-        digest.update(handle.read())
     size = os.path.getsize(destination)
-    print("wrote %s (%d bytes, sha256 %s)"
-          % (destination, size, digest.hexdigest()))
+    print("wrote %s (%d bytes, sha256 %s, verified against source)"
+          % (destination, size, output_digest))
     return 0
 
 
